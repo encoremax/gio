@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Per Giorgia</title>
+<meta name="claude:search" content="Una lettera di scuse animata. Pallini rossi su schermo nero formano le parole, poi un cuore trafitto da una freccia.">
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;-webkit-tap-highlight-color:transparent}
+canvas{display:block;width:100%;height:100%;touch-action:manipulation}
+#again{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:none;border:1px solid #ff3b5c;color:#ff8fa3;border-radius:30px;padding:10px 22px;font:italic 16px Georgia,serif;display:none;cursor:pointer}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<div class="sr" id="sr"></div>
+<button id="again">Rivedi ♥</button>
+<script>
+/* ===== LA LETTERA: cambia qui le parole (ogni blocco è una schermata) ===== */
+const LETTERA = [
+  "Cara Giorgia,",
+  "so di averti ferita, e mi dispiace davvero.",
+  "Non voglio cercare scuse: ho sbagliato io.",
+  "Mi manca il tuo sorriso, mi manca parlare con te.",
+  "Non ti chiedo di dimenticare subito.",
+  "Ti chiedo solo la possibilità di rimediare.",
+  "Perché tu per me sei importante. Tanto."
+];
+const FINALE = "SCUSA\nTI VOGLIO BENE";
+
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),again=document.getElementById('again');
+document.getElementById('sr').textContent=LETTERA.join(' ')+' '+FINALE;
+let W,H,P=[],phase='black',t0=0,page=0,arrowHit=false,sparks=[];
+const rnd=(a,b)=>a+Math.random()*(b-a);
+
+function resize(){
+  const d=Math.min(devicePixelRatio||1,2);
+  W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0);
+}
+/* trasforma un testo in punti */
+function layout(text,size,maxW){
+  const o=document.createElement('canvas').getContext('2d');
+  const font=s=>`italic bold ${s}px Georgia, "Times New Roman", serif`;
+  o.font=font(size);
+  const words=text.replace(/\n/g,' \n ').split(' ');
+  while(size>16 && words.some(w=>o.measureText(w).width>maxW)){size-=2;o.font=font(size)}
+  const lines=[];let l='';
+  for(const w of words){
+    if(w==='\n'){lines.push(l);l='';continue}
+    const n=l?l+' '+w:w;
+    if(o.measureText(n).width>maxW&&l){lines.push(l);l=w}else l=n;
+  }
+  lines.push(l);
+  return {lines,size,font:font(size),lh:size*1.35};
+}
+function textPoints(L,cy){
+  const o=document.createElement('canvas');o.width=W;o.height=H;
+  const g=o.getContext('2d',{willReadFrequently:true});
+  g.font=L.font;g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff';
+  L.lines.forEach((s,i)=>g.fillText(s,W/2,cy+(i-(L.lines.length-1)/2)*L.lh));
+  const data=g.getImageData(0,0,W,H).data,step=Math.max(2,Math.round(L.size/15)),pts=[];
+  for(let y=0;y<H;y+=step)for(let x=0;x<W;x+=step)
+    if(data[(y*W+x)*4+3]>128)pts.push({x,y,r:step*.55});
+  return pts;
+}
+function heartSize(){return Math.min(W*.36,H*.2)}
+function heartCenter(){return {x:W/2,y:H*.36}}
+function heartPoints(){
+  const s=heartSize()/16,c=heartCenter(),pts=[];
+  const at=(a,k)=>({x:c.x+16*Math.sin(a)**3*s*k,
+    y:c.y-(13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a))*s*k,r:rnd(1.4,2.6)});
+  for(let i=0;i<500;i++)pts.push(at(i/500*6.2832,1));
+  const path=new Path2D();
+  for(let i=0;i<200;i++){const q=at(i/200*6.2832,.95);i?path.lineTo(q.x,q.y):path.moveTo(q.x,q.y)}
+  const g=document.createElement('canvas').getContext('2d');
+  for(let n=0;n<1100;){
+    const x=c.x+rnd(-16,16)*s,y=c.y+rnd(-13,18)*s;
+    if(g.isPointInPath(path,x,y)){pts.push({x,y,r:rnd(1.4,2.6)});n++}
+  }
+  return pts;
+}
+/* assegna ai pallini nuove destinazioni */
+function target(pts){
+  pts=pts.slice().sort(()=>Math.random()-.5);
+  while(P.length<pts.length){
+    const src=P.length?P[Math.floor(Math.random()*P.length)]:{x:W/2,y:H/2};
+    P.push({x:src.x,y:src.y,vx:rnd(-6,6),vy:rnd(-6,6),r:2,d:0});
+  }
+  P.forEach((p,i)=>{
+    const q=pts[i];
+    if(q){p.tx=q.x;p.ty=q.y;p.tr=q.r;p.on=true;p.d=performance.now()+rnd(0,500)}
+    else p.on=false;
+  });
+}
+function explode(f){
+  const now=performance.now();
+  P.forEach(p=>{const a=rnd(0,6.2832),v=rnd(2,f);p.vx=Math.cos(a)*v;p.vy=Math.sin(a)*v;p.on=false;p.d=now});
+}
+let cur=null,dur=0;
+function go(ph){
+  phase=ph;t0=performance.now();
+  if(ph==='burst'){
+    P=[];for(let i=0;i<700;i++){const a=rnd(0,6.2832),v=rnd(1,14);
+      P.push({x:W/2,y:H/2,vx:Math.cos(a)*v,vy:Math.sin(a)*v,r:rnd(1.2,3),on:false,d:0})}
+    dur=1800;
+  }
+  if(ph==='text'){
+    const L=layout(LETTERA[page],Math.max(28,Math.min(W*.1,H*.08,54)),W*.88);
+    cur=L;target(textPoints(L,H/2));dur=2800+LETTERA[page].length*55;
+  }
+  if(ph==='boom'){explode(12);cur=null;dur=900}
+  if(ph==='heart'){target(heartPoints());dur=2600}
+  if(ph==='arrow'){dur=900}
+  if(ph==='final'){
+    const L=layout(FINALE,Math.max(26,Math.min(W*.09,H*.07,56)),W*.92);
+    cur=L;const pts=textPoints(L,H*.7);
+    /* il cuore resta, i nuovi pallini scrivono la frase */
+    const from=heartCenter(),now=performance.now();
+    pts.forEach(q=>P.push({x:from.x,y:from.y,vx:rnd(-9,9),vy:rnd(-9,9),r:q.r,tr:q.r,tx:q.x,ty:q.y,on:true,d:now+rnd(0,900),txt:true}));
+    dur=1e9;
+  }
+}
+function start(){page=0;arrowHit=false;sparks=[];P=[];cur=null;again.style.display='none';phase='black';t0=performance.now();dur=900}
+function next(){
+  if(phase==='black')go('burst');
+  else if(phase==='burst')go('text');
+  else if(phase==='text')go('boom');
+  else if(phase==='boom'){page++;go(page<LETTERA.length?'text':'heart')}
+  else if(phase==='heart')go('arrow');
+  else if(phase==='arrow')go('final');
+}
+function drawArrow(k){
+  const c=heartCenter(),s=heartSize(),a=-.45,ux=Math.cos(a),uy=Math.sin(a);
+  const tip=-s*4+(s*5.45)*k, tail=tip-s*2.9;
+  const pt=d=>[c.x+ux*d,c.y+uy*d];
+  ctx.strokeStyle=ctx.fillStyle='#ffd9a0';ctx.lineWidth=4;ctx.lineCap='round';
+  const seg=(a1,a2)=>{ctx.beginPath();ctx.moveTo(...pt(a1));ctx.lineTo(...pt(a2));ctx.stroke()};
+  if(arrowHit){seg(tail,-s*.8);if(tip>s*.8)seg(s*.8,tip)}else seg(tail,tip);
+  ctx.save();ctx.translate(...pt(tip));ctx.rotate(a);
+  ctx.beginPath();ctx.moveTo(14,0);ctx.lineTo(-10,-11);ctx.lineTo(-4,0);ctx.lineTo(-10,11);ctx.closePath();ctx.fill();ctx.restore();
+  ctx.save();ctx.translate(...pt(tail));ctx.rotate(a);ctx.lineWidth=3;
+  for(const i of[0,9,18]){ctx.beginPath();ctx.moveTo(i-10,-11);ctx.lineTo(i,0);ctx.lineTo(i-10,11);ctx.stroke()}
+  ctx.restore();
+}
+function frame(now){
+  const el=now-t0;
+  if(el>dur)next();
+  ctx.fillStyle='rgba(0,0,0,.38)';ctx.fillRect(0,0,W,H);
+  const c=heartCenter(),hearty=['heart','arrow','final'].includes(phase);
+  const beat=arrowHit?1+.05*Math.max(0,Math.sin(now/160))**4+.02*Math.sin(now/400):1;
+  for(const p of P){
+    if(p.on&&now>p.d){
+      let tx=p.tx,ty=p.ty;
+      if(hearty&&!p.txt){tx=c.x+(tx-c.x)*beat;ty=c.y+(ty-c.y)*beat}
+      p.vx=(p.vx+(tx-p.x)*.022)*.83;p.vy=(p.vy+(ty-p.y)*.022)*.83;p.r+=(p.tr-p.r)*.08;
+    }else{p.vx*=.97;p.vy*=.97}
+    p.x+=p.vx;p.y+=p.vy;
+    if(!p.on&&phase!=='burst'&&phase!=='boom'){p.r*=.96}
+    if(p.r<.3)continue;
+    ctx.fillStyle=p.txt?'#ff5c78':'#ff1f45';
+    ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,6.2832);ctx.fill();
+  }
+  /* testo leggero sotto i pallini, per leggere bene */
+  if(cur&&(phase==='text'||phase==='final')){
+    const fin=phase==='final';
+    const a=Math.min(1,Math.max(0,(el-(fin?1500:900))/900));
+    ctx.font=cur.font;ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillStyle=`rgba(255,150,170,${a*.75})`;
+    cur.lines.forEach((s,i)=>ctx.fillText(s,W/2,(fin?H*.7:H/2)+(i-(cur.lines.length-1)/2)*cur.lh));
+    if(fin&&el>2600)again.style.display='block';
+  }
+  if(phase==='arrow'){
+    const k=Math.min(1,el/750);
+    if(k>.72&&!arrowHit){arrowHit=true;
+      for(let i=0;i<160;i++){const a=rnd(0,6.2832),v=rnd(2,10);sparks.push({x:c.x,y:c.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1})}}
+    drawArrow(1-(1-k)**2);
+  }
+  if(phase==='final')drawArrow(1);
+  sparks=sparks.filter(s=>s.l>0);
+  for(const s of sparks){s.x+=s.vx;s.y+=s.vy;s.vy+=.18;s.l-=.018;
+    ctx.fillStyle=`rgba(255,90,120,${Math.max(0,s.l)})`;ctx.beginPath();ctx.arc(s.x,s.y,2,0,6.2832);ctx.fill()}
+  requestAnimationFrame(frame);
+}
+resize();
+addEventListener('resize',()=>{const w=W,h=H;resize();if(w!==W||Math.abs(h-H)>120)start()});
+cv.addEventListener('click',()=>{if(phase==='text'&&performance.now()-t0>1200)next()});
+again.addEventListener('click',start);
+start();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
